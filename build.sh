@@ -9,6 +9,7 @@ PROJECT_ROOT=$(realpath "$SCRIPT_PATH")
 
 ( cd "$PROJECT_ROOT/src" || exit \
 && gnome-extensions pack \
+    --extra-source=common.js \
     --extra-source=parts/ \
     --extra-source=prefsParts/ \
     --extra-source="$PROJECT_ROOT/data/icons/" \

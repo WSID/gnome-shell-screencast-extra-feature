@@ -29,11 +29,7 @@ let [SHELL_MAJOR, _] = Config.PACKAGE_VERSION.split('.').map(s => Number(s));
 
 const KEY_PIPELINE_CONFIGURES = "pipeline-configures";
 
-/**
- * Configure type.
- *
- * @typedef {[String, String, String, String, String, String, String]} Configure
- */
+import * as common from "../common.js";
 
 /**
  * Part Pipeline.
@@ -47,9 +43,10 @@ export class PartPipeline {
 
         /**
          * Pipeline Configure.
-         * @type {Array<Configure>}
+         * @type {common.PipelineConfigure[]}
          */
-        this._configures = this._settings.get_value(KEY_PIPELINE_CONFIGURES).recursiveUnpack();
+        this._configures = common.PipelineConfigure
+            .listFromSettings(this._settings, KEY_PIPELINE_CONFIGURES);
 
         /**
          * Rows for Pipeline Configure.
@@ -108,8 +105,8 @@ export class PartPipeline {
         });
         configuresActionCopy.connect("activate", (_action, param) => {
             let index = param.get_uint32();
-            let configure = Array.from(this._configures[index]);
-            configure[0] += " (copy)";
+            let configure = this._configures[index].copy();
+            configure.id += " (copy)";
             this._configures.splice(index + 1, 0, configure);
             this.writeConfigure();
         });
@@ -219,8 +216,6 @@ export class PartPipeline {
         }
 
         this._configureRows = this._configures.map ((configure, index) => {
-            let id = configure[0];
-
             // Pre-builder : Menu
             let menu = new Gio.Menu();
             menu.append(gettext("Copy"), `configures.copy(uint32 ${index})`);
@@ -239,7 +234,7 @@ export class PartPipeline {
             let edit_button = builder.get_object("edit_button");
             let menu_button = builder.get_object("menu_button");
 
-            row.title = id;
+            row.title = configure.id;
             edit_button.action_target = new GLib.Variant("u", index);
             menu_button.menu_model = menu
 
@@ -290,8 +285,8 @@ export class PartPipeline {
      * Present a configure dialog, to input configure.
      *
      * @param {Adw.Window} window Window to show configure window.
-     * @param {?Configure} configure Initial configure to show, or null for empty.
-     * @param {(configure: Configure) => void} onAccepted Callback to call on accepted.
+     * @param {?common.PipelineConfigure} configure Initial configure to show, or null for empty.
+     * @param {(configure: common.PipelineConfigure) => void} onAccepted Callback to call on accepted.
      */
     presentConfigureDialog(window, configure, onAccepted) {
         let builder = Gtk.Builder.new_from_file(`${this._path}/ui/preferencePipelineConfigureDialog.ui`);
@@ -305,20 +300,19 @@ export class PartPipeline {
         let extension_row = builder.get_object("extension_row");
 
         if (configure) {
-            let [id, prep, prepResize, video, audio, muxer, ext] = configure;
-            id_row.text = id;
-            video_prep_row.text = prep;
-            video_prep_resize_row.text = prepResize;
-            video_row.text = video;
-            audio_row.text = audio;
-            muxer_row.text = muxer;
-            extension_row.text = ext;
+            id_row.text = configure.id;
+            video_prep_row.text = configure.videoPrepPipeline;
+            video_prep_resize_row.text = configure.videoPrepDownsizePipeline;
+            video_row.text = configure.videoPipeline;
+            audio_row.text = configure.audioPipeline;
+            muxer_row.text = configure.muxer;
+            extension_row.text = configure.extension;
         }
 
         dialog.choose(window, null, (src, res) => {
             let result = src.choose_finish(res);
             if (result == "yes") {
-                let configure = [
+                let configure = new common.PipelineConfigure(
                     id_row.text,
                     video_prep_row.text,
                     video_prep_resize_row.text,
@@ -326,7 +320,7 @@ export class PartPipeline {
                     audio_row.text,
                     muxer_row.text,
                     extension_row.text,
-                ];
+                );
                 onAccepted(configure);
             }
         });
@@ -336,7 +330,27 @@ export class PartPipeline {
      * Write configure to settings.
      */
     writeConfigure() {
-        let variant = new GLib.Variant("a(sssssss)", this._configures);
+        const variant = new GLib.Variant(
+            "a(sssssss)",
+            this._configures.map((configure) => {
+                let videoPrepDownsizePipeline =
+                    configure.videoPrepDownsizePipeline;
+
+                if (! videoPrepDownsizePipeline) {
+                    videoPrepDownsizePipeline = "";
+                }
+
+                return [
+                    configure.id,
+                    configure.videoPrepPipeline,
+                    videoPrepDownsizePipeline,
+                    configure.videoPipeline,
+                    configure.audioPipeline,
+                    configure.muxer,
+                    configure.extension
+                ]
+            })
+        );
         this._settings.set_value(KEY_PIPELINE_CONFIGURES, variant);
         this._settings.apply();
     }
@@ -349,7 +363,8 @@ export class PartPipeline {
     onSettingsChanged(settings, key, window) {
         switch (key) {
             case KEY_PIPELINE_CONFIGURES:
-                this._configures = settings.get_value(KEY_PIPELINE_CONFIGURES).recursiveUnpack();
+                this._configures = common.PipelineConfigure
+                    .listFromSettings(settings, KEY_PIPELINE_CONFIGURES);
                 this.setupConfiguresList(window);
                 break;
         }

@@ -26,23 +26,14 @@ import GLib from 'gi://GLib';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+// Common part
+import * as common from "./common.js";
+
+// Extension part
 import * as PartAdjust from "./parts/partadjust.js";
 import * as PartAudio from "./parts/partaudio.js";
 import * as PartQuickStop from "./parts/partquickstop.js";
 import * as PartIndicator from "./parts/partindicator.js";
-
-/**
- * Configuration for pipeline.
- *
- * @typedef {object} Configure
- * @property {string} id Name of configuration.
- * @property {string} videoPrepPipeline Video Preparation pipeline.
- * @property {?string} videoPrepDownsizePipeline Video Preparation pipeline for downsize, or null to use #videoPrepPipeline.
- * @property {string} videoPipeline Video encode pipeline.
- * @property {string} audioPipeline Audio encode pipeline.
- * @property {string} muxer Muxer pipeline.
- * @property {string} extension Extension of file name.
- */
 
 /**
  * Get correct file path from one of wrong extension.
@@ -107,7 +98,7 @@ export default class ScreencastExtraFeature extends Extension {
          */
         this._settings = this.getSettings();
 
-        /** @type {?Configure[]} */
+        /** @type {?common.PipelineConfigure[]} */
         this._pipelineConfigures = null;
         this._pipelineConfigureIndex = 0;
 
@@ -271,13 +262,19 @@ export default class ScreencastExtraFeature extends Extension {
      * @returns {[boolean, string]} Result of body, with fixed file path.
      */
     async _screencastCommonAsync(width, height, options, body) {
+        console.log(`--------`);
         this._partIndicator.onPipelineSetupBegin();
         options['framerate'] = new GLib.Variant('i', this._partAdjust.framerate);
         while (this._pipelineConfigureIndex < this._pipelineConfigures.length) {
             let configure = this._pipelineConfigures[this._pipelineConfigureIndex];
-
-            let pipeline = this._makePipelineString(configure, width, height);
+            let pipeline = configure.makePipelineString(
+                width,
+                height,
+                this._partAdjust.downsizeRatio,
+                this._partAudio.makeAudioInput());
             options['pipeline'] = new GLib.Variant('s', pipeline);
+
+            console.log(`PIPELINE: ${options['pipeline']}`);
 
             try {
                 const [success, filepath] = await body(options);
@@ -331,75 +328,8 @@ export default class ScreencastExtraFeature extends Extension {
      * Perform configuration initialization.
      */
     async _setupPipelineConfigure() {
-        this._pipelineConfigures = this._settings.get_value("pipeline-configures").recursiveUnpack().map((tuple) => {
-            return {
-                "id": tuple[0],
-                "videoPrepPipeline": tuple[1],
-                "videoPrepDownsizePipeline": tuple[2],
-                "videoPipeline": tuple[3],
-                "audioPipeline": tuple[4],
-                "muxer": tuple[5],
-                "extension": tuple[6]
-            };
-        });
+        this._pipelineConfigures = common.PipelineConfigure
+            .listFromSettings(this._settings, "pipeline-configures");
         this._pipelineConfigureIndex = 0;
-    }
-
-    /**
-     * Make pipeline string for given set of pipeline descriptions.
-     *
-     * @param {Configure} configure A configure to form pipeline string.
-     * @param {number} width Width of screen cast.
-     * @param {number} height Height of screen cast.
-     * @returns {string} A combined pipeline description.
-     */
-    _makePipelineString(configure, width, height) {
-        var videoSeg = null;
-        let video = configure.videoPipeline;
-        let muxer = configure.muxer;
-
-        let downsizeRatio = this._partAdjust.downsizeRatio;
-        if (downsizeRatio != 1.00) {
-            let videoPrep =
-                configure.videoPrepDownsizePipeline ||
-                configure.videoPrepPipeline;
-
-            let downsizeWidth = Math.floor(width * downsizeRatio);
-            let downsizeHeight = Math.floor(height * downsizeRatio);
-            let downsizeCap = `video/x-raw(ANY),width=${downsizeWidth},height=${downsizeHeight}`
-
-            videoSeg = `${videoPrep} ! ${downsizeCap} ! ${video} ! ${muxer} name=mux`;
-        } else {
-            let videoPrep = configure.videoPrepPipeline;
-
-            videoSeg = `${videoPrep} ! ${video} ! ${muxer} name=mux`;
-        }
-        let audioSource = this._partAudio.makeAudioInput();
-        if (audioSource === null) {
-
-            // If we don't use audio, we can just use video segment only.
-
-            return videoSeg;
-        } else {
-
-            // Put 3 segments as pipeline description string.
-            //
-            // As screen cast service will prepend and append video source and
-            //    file sink.
-            //
-            // 1. video pipeline -> mux
-            //    First segment will be prepend with video source.
-            //
-            // 2. audio source -> audio pipeline -> mux
-            //
-            // 3. mux
-            //    Last segment will be append with file sink.
-
-            let audio = configure.audioPipeline;
-            let audioSeg = `${audioSource} ! ${audio} ! mux.`;
-            let muxerSeg = "mux.";
-
-            return `${videoSeg} ${audioSeg} ${muxerSeg}`;
-        }
     }
 }
